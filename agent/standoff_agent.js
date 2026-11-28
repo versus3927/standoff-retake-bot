@@ -321,7 +321,7 @@ function invokeTyped(m, instance, values) {
 
 function lobbyValue(type, i, instruction, account) {
   if (/string/i.test(type)) {
-    if (account) return account.email;
+    if (account) return account.gameId || account.email;
     if (i === 0) return instruction.lobby.name;
     return String(i - 1 < instruction.lobby.invites.length ? instruction.lobby.invites[i - 1] : '');
   }
@@ -346,7 +346,7 @@ function applyInstruction(instruction) {
     if (!invites.length) throw new Error('lobby invite method not found');
     const invite = invites[0];
     const inviteInstance = findObjects(invite.klass, 1)[0] || ZERO;
-    const inviteTargets = instruction.lobby.invites.map((email) => ({ email }));
+    const inviteTargets = instruction.lobby.invites.map((target) => ({ gameId: target, email: target }));
     for (const account of inviteTargets) {
       const values = [];
       for (let i = 0; i < Math.min(paramCount(invite.method), 8); i++) values.push(lobbyValue(paramType(invite.method, i), i, instruction, account));

@@ -154,7 +154,7 @@ function sanitizeSession(session) {
     status: session.status,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
-    bots: session.instruction ? session.instruction.bots.map((b) => ({ email: b.email, nickname: b.nickname })) : [],
+    bots: session.instruction ? session.instruction.bots.map((b) => ({ gameId: b.gameId, email: b.email, nickname: b.nickname })) : [],
     detail: session.detail || null,
   };
 }
@@ -170,7 +170,7 @@ function buildInstruction(bot, sender, bots) {
       name: 'РЕТЕЙК ' + randomToken(6),
       mode: 'retake',
       bots: bots.length,
-      invites: [sender, ...bots.map((b) => b.email)],
+      invites: [sender, ...bots.map((b) => b.gameId || b.email)],
     },
     bots,
   };
@@ -260,6 +260,7 @@ app.post('/api/fleet/accounts/import', (req, res) => {
     email: z.string().min(1).max(128),
     nickname: z.string().min(1).max(64).optional(),
     password: z.string().max(256).optional(),
+    gameId: z.string().min(1).max(64).optional(),
     source: z.string().max(32).optional(),
   });
   const body = req.body || {};
@@ -273,6 +274,7 @@ app.post('/api/fleet/accounts/import', (req, res) => {
       email: account.email,
       nickname: account.nickname || account.email.split('@')[0],
       password: account.password || '',
+      gameId: account.gameId || '',
       source: account.source || 'imported',
     });
   });

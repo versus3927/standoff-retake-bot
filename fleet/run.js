@@ -88,7 +88,7 @@ function summarizeMessage(msg) {
 }
 
 async function configure(script, account) {
-  const bot = account.email || account.nickname;
+  const bot = account.gameId || account.email || account.nickname;
   const sender = account.nickname || bot;
   if (script.exportsSync && typeof script.exportsSync.configure === 'function') {
     return script.exportsSync.configure(SERVER, SECRET, bot, sender);
@@ -97,7 +97,7 @@ async function configure(script, account) {
 }
 
 async function attachOne(device, account, slot) {
-  const bot = account.email || account.nickname;
+  const bot = account.gameId || account.email || account.nickname;
   const source = fs.readFileSync(SCRIPT_PATH, 'utf8');
   let pid = null;
   let session = null;
@@ -138,7 +138,7 @@ async function attachOne(device, account, slot) {
 
 function scheduleRetry(device, account, slot) {
   setTimeout(() => {
-    if (!stopping) attachOne(device, account, slot).catch((error) => fail(account.email, slot, error.message || error));
+    if (!stopping) attachOne(device, account, slot).catch((error) => fail(account.gameId || account.email, slot, error.message || error));
   }, RETRY_MS);
 }
 
