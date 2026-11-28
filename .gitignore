@@ -2,3 +2,5 @@ node_modules/
 state.json
 .env
 *.log
+bot_ids.txt
+fleet/bot_accounts.local.json

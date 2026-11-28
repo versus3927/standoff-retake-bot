@@ -147,6 +147,7 @@ ACCOUNTS_JSON=bot_accounts.example.json
 
 - `PROVISION=1` — fleet сам дёргает `/api/fleet/provision` и получает аккаунты с сервера.
 - `ACCOUNTS_JSON` — локальный файл аккаунтов, формат в `fleet/bot_accounts.example.json`.
+- Импорт реальных ID на сервер: `POST /api/fleet/accounts/import` с телом `{"accounts":[...]}`. После импорта `/api/fleet/accounts` и все инструкции лобби используют эти email/nickname. Локальный файл с реальными аккаунтами держится в `fleet/bot_accounts.local.json` и в git не попадает.
 - `DEVICE_IDS` — явные ID устройств из `frida.enumerateDevices()`. Без него берутся все usb/remote/local.
 - `MODE=attach` — подключаться к уже запущенной игре; `MODE=spawn` — запускать игру самому.
 - Для каждого бота нужен свой device/emulator/profile. Если устройств меньше, оркестратор предупредит и будет переиспользовать device по кругу.
@@ -174,6 +175,7 @@ GET  /api/health
 GET  /api/agents?secret=SECRET
 GET  /api/fleet/accounts?secret=SECRET
 POST /api/fleet/provision
+POST /api/fleet/accounts/import
 POST /api/command
 GET  /api/agent/poll?bot=BOT&secret=SECRET
 POST /api/agent/status

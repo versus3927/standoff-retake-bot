@@ -254,6 +254,33 @@ app.get('/api/fleet/accounts', (req, res) => {
   res.json({ ok: true, accounts: accountPool });
 });
 
+app.post('/api/fleet/accounts/import', (req, res) => {
+  if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
+  const accountSchema = z.object({
+    email: z.string().min(1).max(128),
+    nickname: z.string().min(1).max(64).optional(),
+    password: z.string().max(256).optional(),
+    source: z.string().max(32).optional(),
+  });
+  const body = req.body || {};
+  const incoming = Array.isArray(body) ? body : body.accounts;
+  const parsed = z.array(accountSchema).min(1).max(64).safeParse(incoming);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid body' });
+  accountPool.length = 0;
+  parsed.data.forEach((account, index) => {
+    accountPool.push({
+      index,
+      email: account.email,
+      nickname: account.nickname || account.email.split('@')[0],
+      password: account.password || '',
+      source: account.source || 'imported',
+    });
+  });
+  saveState();
+  console.log('[fleet] imported accounts=' + accountPool.length);
+  res.json({ ok: true, accounts: accountPool });
+});
+
 app.post('/api/command', async (req, res) => {
   if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
   const schema = z.object({
