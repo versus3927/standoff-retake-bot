@@ -1,0 +1,21 @@
+{
+  "name": "standoff-retake-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js"
+  },
+  "dependencies": {
+    "dotenv": "17.3.1",
+    "express": "5.1.0",
+    "googleapis": "169.0.0",
+    "ws": "8.18.3",
+    "zod": "4.6.7"
+  }
+}
