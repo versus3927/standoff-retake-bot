@@ -1,0 +1,16 @@
+{
+  "name": "standoff-retake-fleet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node run.js",
+    "check": "node --check run.js"
+  },
+  "dependencies": {
+    "frida": "^16.7.9"
+  }
+}

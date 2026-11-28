@@ -7,6 +7,8 @@
 const CFG = {
   server: '',
   secret: '',
+  bot: '',
+  sender: '',
   player: '',
   pollMs: 1500,
   il2cpp: 'libil2cpp.so',
@@ -262,6 +264,7 @@ function readStringField(o, names) {
 }
 
 function currentPlayerName() {
+  if (CFG.bot) return CFG.bot;
   if (CFG.player) return CFG.player;
   for (const p of findObjects(K.player, 8)) {
     const n = readStringField(p, ['nickname', 'nickName', 'playerName', 'Name', '_name', 'name']);
@@ -316,9 +319,9 @@ function invokeTyped(m, instance, values) {
   return invoke(m, instance, a);
 }
 
-function lobbyValue(type, i, instruction, bot) {
+function lobbyValue(type, i, instruction, account) {
   if (/string/i.test(type)) {
-    if (bot) return bot.email;
+    if (account) return account.email;
     if (i === 0) return instruction.lobby.name;
     return String(i - 1 < instruction.lobby.invites.length ? instruction.lobby.invites[i - 1] : '');
   }
@@ -343,9 +346,10 @@ function applyInstruction(instruction) {
     if (!invites.length) throw new Error('lobby invite method not found');
     const invite = invites[0];
     const inviteInstance = findObjects(invite.klass, 1)[0] || ZERO;
-    for (const bot of instruction.bots) {
+    const inviteTargets = instruction.lobby.invites.map((email) => ({ email }));
+    for (const account of inviteTargets) {
       const values = [];
-      for (let i = 0; i < Math.min(paramCount(invite.method), 8); i++) values.push(lobbyValue(paramType(invite.method, i), i, instruction, bot));
+      for (let i = 0; i < Math.min(paramCount(invite.method), 8); i++) values.push(lobbyValue(paramType(invite.method, i), i, instruction, account));
       invokeTyped(invite.method, inviteInstance, values);
     }
 
@@ -382,15 +386,18 @@ function isStartCommand(text) {
   return /^(РЕТЕЙК|RETAKE)\s+(СТАРТ|START)$/i.test(String(text || '').trim().replace(/\s+/g, ' '));
 }
 
-function queueCommand(text) {
+function queueCommand(text, sender) {
   const now = Date.now();
   if (now - cache.lastCommandAt < 4000) return;
   cache.lastCommandAt = now;
-  outbox.push({
-    kind: 'command',
-    body: { player: currentPlayerName(), text, source: 'standoff-dm' },
-  });
-  send({ type: 'command', text });
+  const body = {
+    bot: currentPlayerName(),
+    sender: sender || CFG.sender || currentPlayerName(),
+    text,
+    source: 'standoff-dm',
+  };
+  outbox.push({ kind: 'command', body });
+  send({ type: 'command', body });
 }
 
 function hookChat() {
@@ -401,12 +408,13 @@ function hookChat() {
     try {
       const h = Interceptor.attach(p, {
         onEnter(args) {
-          for (let i = 0; i < Math.min(args.length, 8); i++) {
-            const text = readTextArg(args[i]);
-            if (isStartCommand(text)) {
-              queueCommand(text);
-              break;
-            }
+          const strings = [];
+          for (let i = 0; i < Math.min(args.length, 8); i++) strings.push(readTextArg(args[i]));
+          for (let i = 0; i < strings.length; i++) {
+            if (!isStartCommand(strings[i])) continue;
+            const sender = strings.find((v, j) => j !== i && v && v !== strings[i]) || CFG.sender || currentPlayerName();
+            queueCommand(strings[i], sender);
+            break;
           }
         },
       });
@@ -532,7 +540,7 @@ function startPoller() {
                 if (item.kind === 'command') httpJson('POST', '/api/command', item.body);
                 else if (item.kind === 'status') httpJson('POST', '/api/agent/status', item.body);
               }
-              const url = '/api/agent/poll?player=' + encodeURIComponent(CFG.player || currentPlayerName()) + '&secret=' + encodeURIComponent(CFG.secret);
+              const url = '/api/agent/poll?bot=' + encodeURIComponent(currentPlayerName()) + '&secret=' + encodeURIComponent(CFG.secret);
               const response = httpJson('GET', url, null);
               if (response && response.instruction && response.instruction.id !== (cache.lastInstruction && cache.lastInstruction.id)) {
                 queued = response.instruction;
@@ -554,10 +562,12 @@ function startPoller() {
   });
 }
 
-function configure(server, secret, player) {
+function configure(server, secret, bot, sender) {
   if (server) CFG.server = String(server).replace(/\/+$/, '');
   if (secret) CFG.secret = String(secret);
-  if (player) CFG.player = String(player);
+  if (bot) CFG.bot = String(bot);
+  if (sender) CFG.sender = String(sender);
+  if (CFG.bot && !CFG.sender) CFG.sender = CFG.bot;
   startPoller();
   return status();
 }
@@ -566,6 +576,8 @@ function status() {
   return {
     ready: cache.ready,
     configured: !!(CFG.server && CFG.secret),
+    bot: CFG.bot,
+    sender: CFG.sender,
     player: CFG.player,
     hooks: cache.hooks.length,
     updateHook: !!cache.updateHook,
@@ -594,7 +606,7 @@ rpc.exports = {
 
 function listenConfig() {
   recv('config', function (msg) {
-    configure(msg.server, msg.secret, msg.player);
+    configure(msg.server, msg.secret, msg.bot || msg.player, msg.sender);
     listenConfig();
   });
 }

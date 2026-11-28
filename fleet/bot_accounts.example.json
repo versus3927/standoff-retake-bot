@@ -1,0 +1,14 @@
+[
+  {
+    "email": "rkbot01@your.domain",
+    "password": "change-me",
+    "nickname": "retakebot01",
+    "source": "google"
+  },
+  {
+    "email": "rkbot02@your.domain",
+    "password": "change-me",
+    "nickname": "retakebot02",
+    "source": "google"
+  }
+]

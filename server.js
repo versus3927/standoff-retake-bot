@@ -11,10 +11,12 @@ const PORT = Number(process.env.PORT || 3000);
 const SECRET = process.env.COMMAND_SECRET || 'change-me';
 const ACCOUNT_MODE = String(process.env.ACCOUNT_MODE || 'mock').toLowerCase();
 const BOT_COUNT = Math.max(1, Math.min(16, Number(process.env.BOT_COUNT || 5)));
+const FLEET_SIZE = Math.max(BOT_COUNT, Math.min(64, Number(process.env.FLEET_SIZE || BOT_COUNT)));
 const STATE_FILE = path.join(process.cwd(), 'state.json');
 const KEY = crypto.createHash('sha256').update(process.env.ACCOUNT_KEY || SECRET).digest();
 
 const sessions = new Map();
+const accountPool = [];
 const pending = new Map();
 const agents = new Map();
 let adminDirectory = null;
@@ -29,17 +31,17 @@ function encrypt(value) {
 function decrypt(blob) {
   const decipher = crypto.createDecipheriv('aes-256-gcm', KEY, Buffer.from(blob.iv, 'base64'));
   decipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
-  const data = Buffer.concat([
-    decipher.update(Buffer.from(blob.data, 'base64')),
-    decipher.final(),
-  ]);
+  const data = Buffer.concat([decipher.update(Buffer.from(blob.data, 'base64')), decipher.final()]);
   return JSON.parse(data.toString('utf8'));
 }
 
 function saveState() {
   try {
-    const payload = {};
-    for (const [id, session] of sessions) payload[id] = encrypt(session);
+    const payload = {
+      sessions: {},
+      accounts: accountPool.map((a) => encrypt(a)),
+    };
+    for (const [id, session] of sessions) payload.sessions[id] = encrypt(session);
     fs.writeFileSync(STATE_FILE, JSON.stringify(payload), 'utf8');
   } catch (error) {
     console.error('[state] write failed', error.message);
@@ -50,12 +52,21 @@ function loadState() {
   try {
     if (!fs.existsSync(STATE_FILE)) return;
     const payload = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    for (const [id, blob] of Object.entries(payload)) {
+    const storedSessions = payload.sessions || payload;
+    for (const [id, blob] of Object.entries(storedSessions)) {
+      if (id === 'accounts') continue;
       try { sessions.set(id, decrypt(blob)); } catch (error) {
-        console.error('[state] decrypt failed', id, error.message);
+        console.error('[state] session decrypt failed', id, error.message);
       }
     }
-    console.log('[state] loaded', sessions.size);
+    if (Array.isArray(payload.accounts)) {
+      for (const blob of payload.accounts) {
+        try { accountPool.push(decrypt(blob)); } catch (error) {
+          console.error('[state] account decrypt failed', error.message);
+        }
+      }
+    }
+    console.log('[state] loaded sessions=' + sessions.size + ' accounts=' + accountPool.length);
   } catch (error) {
     console.error('[state] read failed', error.message);
   }
@@ -108,34 +119,38 @@ async function createGoogleAccount(index) {
   return {
     index,
     email: response.data.primaryEmail || email,
-    password: response.data.password || null,
+    password: randomPassword(),
     nickname: response.data.name?.givenName + String(index + 1).padStart(2, '0'),
     source: 'google',
   };
 }
 
-async function createAccounts() {
-  const out = [];
-  for (let i = 0; i < BOT_COUNT; i++) {
+async function provisionAccounts(count) {
+  const want = Math.max(0, Math.min(64, Number(count) || BOT_COUNT));
+  while (accountPool.length < want) {
+    let account;
     if (ACCOUNT_MODE === 'google') {
-      out.push(await createGoogleAccount(i));
+      account = await createGoogleAccount(accountPool.length);
     } else {
-      out.push({
-        index: i,
+      account = {
+        index: accountPool.length,
         email: `rk${randomToken(10).toLowerCase()}@retake.local`,
         password: randomPassword(),
-        nickname: `retakebot${String(i + 1).padStart(2, '0')}_${randomToken(4)}`,
+        nickname: `retakebot${String(accountPool.length + 1).padStart(2, '0')}_${randomToken(4)}`,
         source: 'mock',
-      });
+      };
     }
+    accountPool.push(account);
   }
-  return out;
+  saveState();
+  return accountPool.slice(0, want);
 }
 
 function sanitizeSession(session) {
   return {
     id: session.id,
-    player: session.player,
+    bot: session.bot,
+    sender: session.sender,
     status: session.status,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
@@ -144,40 +159,42 @@ function sanitizeSession(session) {
   };
 }
 
-function buildInstruction(player, bots) {
+function buildInstruction(bot, sender, bots) {
   return {
     type: 'RETAKE_START',
     id: 'rt_' + randomToken(12),
-    player,
+    bot,
+    sender,
     createdAt: new Date().toISOString(),
     lobby: {
       name: 'РЕТЕЙК ' + randomToken(6),
       mode: 'retake',
       bots: bots.length,
-      invites: [player, ...bots.map((b) => b.email)],
+      invites: [sender, ...bots.map((b) => b.email)],
     },
     bots,
   };
 }
 
-function deliver(player, instruction) {
-  const ws = agents.get(player);
+function deliver(bot, instruction) {
+  const ws = agents.get(bot);
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({ type: 'instruction', instruction }));
     return 'websocket';
   }
-  pending.set(player, instruction);
+  pending.set(bot, instruction);
   return 'pending';
 }
 
-async function handleCommand(player, text) {
+async function handleCommand(bot, sender, text) {
   const kind = parseCommand(text);
   if (kind !== 'RETAKE_START') return { ok: false, ignored: true };
-  const bots = await createAccounts();
-  const instruction = buildInstruction(player, bots);
+  const bots = await provisionAccounts(BOT_COUNT);
+  const instruction = buildInstruction(bot, sender, bots);
   const session = {
     id: instruction.id,
-    player,
+    bot,
+    sender,
     status: 'created',
     createdAt: instruction.createdAt,
     updatedAt: new Date().toISOString(),
@@ -185,10 +202,10 @@ async function handleCommand(player, text) {
     detail: null,
   };
   sessions.set(session.id, session);
-  const delivery = deliver(player, instruction);
+  const delivery = deliver(bot, instruction);
   session.status = delivery === 'websocket' ? 'sent' : 'queued';
   saveState();
-  console.log('[command]', player, kind, 'bots=' + bots.length, delivery);
+  console.log('[command] bot=' + bot + ' sender=' + sender + ' ' + kind + ' bots=' + bots.length + ' ' + delivery);
   return { ok: true, id: session.id, delivery, bots: bots.length };
 }
 
@@ -209,25 +226,48 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     service: 'standoff-retake-bot',
-    version: '1.0.0',
+    version: '1.1.0',
     accountMode: ACCOUNT_MODE,
     sessions: sessions.size,
+    accounts: accountPool.length,
     agents: agents.size,
     uptime: process.uptime(),
   });
 });
 
+app.get('/api/agents', (req, res) => {
+  if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
+  res.json({ ok: true, agents: [...agents.keys()] });
+});
+
+app.post('/api/fleet/provision', async (req, res) => {
+  if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
+  const schema = z.object({ count: z.number().int().min(1).max(64).optional() });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid body' });
+  const accounts = await provisionAccounts(parsed.data.count || FLEET_SIZE);
+  res.json({ ok: true, accounts });
+});
+
+app.get('/api/fleet/accounts', (req, res) => {
+  if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
+  res.json({ ok: true, accounts: accountPool });
+});
+
 app.post('/api/command', async (req, res) => {
   if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
   const schema = z.object({
-    player: z.string().min(1).max(64),
+    bot: z.string().min(1).max(64),
+    sender: z.string().min(1).max(64).optional(),
+    player: z.string().min(1).max(64).optional(),
     text: z.string().min(1).max(512),
     source: z.string().max(32).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid body' });
   try {
-    const result = await handleCommand(parsed.data.player, parsed.data.text);
+    const sender = parsed.data.sender || parsed.data.player || parsed.data.bot;
+    const result = await handleCommand(parsed.data.bot, sender, parsed.data.text);
     res.json(result);
   } catch (error) {
     console.error('[command] failed', error);
@@ -237,10 +277,10 @@ app.post('/api/command', async (req, res) => {
 
 app.get('/api/agent/poll', (req, res) => {
   if (!secretOk(req)) return res.status(401).json({ ok: false, error: 'bad secret' });
-  const player = String(req.query.player || '');
-  const instruction = pending.get(player) || null;
+  const bot = String(req.query.bot || '');
+  const instruction = pending.get(bot) || null;
   if (instruction) {
-    pending.delete(player);
+    pending.delete(bot);
     const session = sessions.get(instruction.id);
     if (session) {
       session.status = 'delivered';
@@ -284,17 +324,17 @@ const wss = new WebSocketServer({ server, path: '/ws/agent' });
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const secret = url.searchParams.get('secret');
-  const player = url.searchParams.get('player');
-  if (secret !== SECRET || !player) {
+  const bot = url.searchParams.get('bot');
+  if (secret !== SECRET || !bot) {
     ws.close(4401, 'unauthorized');
     return;
   }
-  agents.set(player, ws);
-  console.log('[ws] agent connected', player);
-  const instruction = pending.get(player);
+  agents.set(bot, ws);
+  console.log('[ws] bot agent connected', bot);
+  const instruction = pending.get(bot);
   if (instruction) {
     ws.send(JSON.stringify({ type: 'instruction', instruction }));
-    pending.delete(player);
+    pending.delete(bot);
   }
   ws.on('message', (raw) => {
     try {
@@ -311,7 +351,7 @@ wss.on('connection', (ws, req) => {
     }
   });
   ws.on('close', () => {
-    if (agents.get(player) === ws) agents.delete(player);
-    console.log('[ws] agent disconnected', player);
+    if (agents.get(bot) === ws) agents.delete(bot);
+    console.log('[ws] bot agent disconnected', bot);
   });
 });
